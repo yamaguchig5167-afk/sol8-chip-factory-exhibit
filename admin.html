@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>スタッフ設定 — チップ工場 たんけん</title>
+<style>
+  :root { --u: calc(100vh / 1080); --font: "BIZ UDPGothic", "BIZ UDPゴシック", "Yu Gothic UI", sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #F4F4F1; color: #111; font-family: var(--font); font-size: calc(var(--u) * 30); line-height: 1.5; }
+  .wrap { max-width: calc(var(--u) * 1500); margin: 0 auto; padding: calc(var(--u) * 40) 6vw calc(var(--u) * 80); }
+  h1 { font-size: calc(var(--u) * 52); margin: 0 0 calc(var(--u) * 8); }
+  h2 { font-size: calc(var(--u) * 38); margin: calc(var(--u) * 40) 0 calc(var(--u) * 16); }
+  p.note { color: #4A4F55; margin: 0 0 calc(var(--u) * 24); }
+  label { display: block; font-weight: 700; margin: calc(var(--u) * 20) 0 calc(var(--u) * 8); }
+  label small { display: block; font-weight: 400; color: #4A4F55; font-size: calc(var(--u) * 26); }
+  input[type=text], input[type=url], input[type=number], input[type=password], select { width: 100%; min-height: calc(var(--u) * 96); font: inherit; padding: 0 calc(var(--u) * 20); border: 2px solid #9AA1A7; border-radius: 10px; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 32); }
+  .check { display: flex; align-items: center; gap: calc(var(--u) * 16); min-height: calc(var(--u) * 96); font-weight: 700; }
+  .check input { width: calc(var(--u) * 48); height: calc(var(--u) * 48); }
+  button { min-height: calc(var(--u) * 96); min-width: calc(var(--u) * 200); padding: 0 calc(var(--u) * 40); font: inherit; font-weight: 800; border-radius: 10px; border: 2px solid #0B5CAD; background: #0B5CAD; color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: #0B5CAD; }
+  button.danger { background: #fff; color: #B63D42; border-color: #B63D42; }
+  .bar { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 24); margin-top: calc(var(--u) * 32); align-items: center; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border: 1px solid #C9CCCF; padding: calc(var(--u) * 10) calc(var(--u) * 16); text-align: left; }
+  th { background: #E8EAEC; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .msg { font-weight: 700; color: #16856A; min-height: calc(var(--u) * 40); }
+  .qrbox { width: calc(var(--u) * 260); height: calc(var(--u) * 260); background: #fff; border: 2px solid #C9CCCF; }
+  .qrbox svg { width: 100%; height: 100%; display: block; }
+  .gate { max-width: calc(var(--u) * 800); margin: 12vh auto; padding: 0 6vw; }
+</style>
+</head>
+<body>
+<div class="gate" id="gate">
+  <h1>スタッフ設定</h1>
+  <p class="note">暗証番号は誤操作を防ぐためのものです。ここに秘密の情報は置きません。</p>
+  <label for="pin">暗証番号（はじめは 0000）</label>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+  <div class="bar"><button id="enter" type="button">ひらく</button><button class="ghost" type="button" id="back1">展示にもどる</button></div>
+  <p class="msg" id="gmsg" role="status"></p>
+</div>
+
+<div class="wrap" id="panel" hidden>
+  <h1>スタッフ設定</h1>
+  <p class="note">この端末の中だけに保存します（通信しません）。保存したら「展示にもどる」を押してください。</p>
+
+  <h2>出展企業の表示</h2>
+  <label for="companyName">出展企業名<small>待機画面・画面右上・認定カードに出ます。空なら出しません。</small></label>
+  <input id="companyName" type="text" maxlength="40">
+  <div class="row">
+    <div><label for="msgJa">認定カードのひとこと（日本語）<small>例：いっしょに みらいを つくろう</small></label><input id="msgJa" type="text" maxlength="40"></div>
+    <div><label for="msgZh">認定カードのひとこと（繁體中文）<small>例：一起創造未來吧</small></label><input id="msgZh" type="text" maxlength="40"></div>
+  </div>
+  <label for="qrUrl">認定カードの QR の行き先<small>企業の子ども向けページ・採用ページなど。空なら QR を出しません。https:// から入れてください。</small></label>
+  <input id="qrUrl" type="url" maxlength="300" placeholder="https://">
+  <div class="bar"><button class="ghost" id="qrPreview" type="button">QR をためす</button><div id="qrBox" class="qrbox" hidden></div></div>
+  <p class="note" id="qrNote">設定したら、会場の明るさで実際にスマホで読み取れるか確かめてください。</p>
+
+  <h2>動き</h2>
+  <div class="row">
+    <div><label for="lang">はじめの言葉</label><select id="lang"><option value="ja">日本語</option><option value="zh">繁體中文</option></select></div>
+    <div><label for="idleSeconds">さわられないとき、最初に戻すまで（秒）<small>30〜600。確認の 10 秒はこの後に出ます。</small></label><input id="idleSeconds" type="number" min="30" max="600" step="10"></div>
+  </div>
+  <label class="check"><input id="busy" type="checkbox">混雑モード（チップ 5 こ・ちり 6 こ・クイズ 2 もんで 1 組を短くする。放置の確認が出るまでを最大 60 秒にする）</label>
+  <label for="newPin">暗証番号を変える<small>4〜8 けたの数字。空なら変えません。</small></label>
+  <input id="newPin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+  <div class="bar"><button id="save" type="button">保存する</button><button class="ghost" id="back2" type="button">展示にもどる</button></div>
+  <p class="msg" id="msg" role="status"></p>
+
+  <h2>あそばれた回数（この端末の中だけ・個人の情報は持ちません）</h2>
+  <div id="stats"></div>
+  <div class="bar"><button class="danger" id="clear" type="button">回数を消す</button></div>
+</div>
+<script src="js/qrc.min.js"></script>
+<script src="js/kiosk.js"></script>
+<script>
+(function () {
+  const K = window.KIOSK;
+  const $ = (s) => document.querySelector(s);
+  const LABELS = { session: '待機画面から始めた回数', game_start: 'しごと体験 はじめた', game_done: 'しごと体験 さいごまで', quiz_lv1: 'クイズ ようちえん', quiz_lv2: 'クイズ 小1〜3', quiz_lv3: 'クイズ 小4〜6・おとな', cert_game: '認定カード（体験）', cert_quiz: '認定カード（クイズ）', lang_zh: '繁體中文に切替', reset: '放置で最初に戻った', restart: '「はじめから」を押した', error: 'エラー' };
+  const saved = () => { try { return JSON.parse(localStorage.getItem('chipx.config') || '{}') || {}; } catch (e) { return {}; } };
+  const cfg = Object.assign({}, K.DEFAULTS, saved());
+  $('#back1').onclick = $('#back2').onclick = () => { location.href = './index.html'; };
+  $('#enter').onclick = () => {
+    if ($('#pin').value === String(cfg.pin)) { $('#gate').hidden = true; $('#panel').hidden = false; fill(); }
+    else { $('#gmsg').style.color = '#B63D42'; $('#gmsg').textContent = '暗証番号がちがいます'; }
+  };
+  $('#pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#enter').click(); });
+  function fill() {
+    ['companyName', 'msgJa', 'msgZh', 'qrUrl', 'idleSeconds'].forEach((k) => { $('#' + k).value = cfg[k]; });
+    $('#lang').value = cfg.lang; $('#busy').checked = !!cfg.busy;
+    renderStats();
+  }
+  // QR の行き先：https で、ホスト名があること
+  function checkUrl(url) { try { const u = new URL(url); return u.protocol === 'https:' && u.hostname.includes('.'); } catch (e) { return false; } }
+  function qrSvg(text) { const q = window.QRC.create(text, { errorCorrectionLevel: 'M' }); const n = q.modules.size, m = q.modules.data, pad = 4, W = n + pad * 2; let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y * n + x]) d += 'M' + (x + pad) + ' ' + (y + pad) + 'h1v1h-1z'; return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + W + '" shape-rendering="crispEdges"><rect width="' + W + '" height="' + W + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>'; }
+  $('#qrPreview').onclick = () => {
+    const url = $('#qrUrl').value.trim();
+    const note = $('#qrNote'), box = $('#qrBox');
+    if (!checkUrl(url)) { box.hidden = true; note.style.color = '#B63D42'; note.textContent = 'https:// から始まる正しいアドレスを入れてください'; return; }
+    try { box.innerHTML = qrSvg(url); box.hidden = false; note.style.color = ''; note.textContent = 'この QR を手元のスマホで読み取り、行き先が正しいか確かめてください。'; }
+    catch (e) { box.hidden = true; note.style.color = '#B63D42'; note.textContent = 'アドレスが長すぎて QR を作れません。短いアドレスにしてください。'; }
+  };
+  $('#save').onclick = () => {
+    const url = $('#qrUrl').value.trim();
+    if (url && !checkUrl(url)) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = 'QR の行き先は https:// から始まる正しいアドレスを入れてください'; return; }
+    if (url) { try { qrSvg(url); } catch (e) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = 'アドレスが長すぎて QR を作れません'; return; } }
+    const pin = $('#newPin').value.trim();
+    if (pin && !/^\d{4,8}$/.test(pin)) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = '暗証番号は 4〜8 けたの数字です'; return; }
+    const idle = Math.min(600, Math.max(30, Number($('#idleSeconds').value) || 90));
+    const busy = $('#busy').checked; // 混雑モードの 60 秒は展示側で当てる（ここの秒数は通常時の値として残す）
+    const patch = { companyName: $('#companyName').value.trim(), msgJa: $('#msgJa').value.trim(), msgZh: $('#msgZh').value.trim(), qrUrl: url, lang: $('#lang').value, idleSeconds: idle, busy };
+    if (pin) patch.pin = pin;
+    try { Object.assign(cfg, K.saveConfig(patch)); }
+    catch (e) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = '保存できませんでした（このブラウザでは端末に保存できません）。README の「USB で使うとき」を確認してください。'; return; }
+    $('#newPin').value = '';
+    $('#msg').style.color = '#16856A'; $('#msg').textContent = '保存しました（' + new Date().toLocaleTimeString('ja-JP') + '）';
+  };
+  function renderStats() {
+    const s = K.readStats();
+    const days = Object.keys(s.days || {}).sort().slice(-7);
+    const keys = Object.keys(LABELS);
+    if (!s.total) { $('#stats').innerHTML = '<p class="note">まだ記録がありません。</p>'; return; }
+    const st = s.total.game_start || 0, dn = s.total.game_done || 0;
+    const quiz = (s.total.quiz_lv1 || 0) + (s.total.quiz_lv2 || 0) + (s.total.quiz_lv3 || 0);
+    const summary = '<p class="note"><b>しごと体験 ' + st + ' 回はじめて ' + dn + ' 回さいごまで（' + (st ? Math.round(dn / st * 100) : 0) + '％）／クイズ ' + quiz + ' 回／繁體中文に切替 ' + (s.total.lang_zh || 0) + ' 回</b>（来場者数ではなく、画面が使われた回数です）</p>';
+    $('#stats').innerHTML = summary + '<table><thead><tr><th>項目</th>' + days.map((d) => '<th>' + d.slice(5).replace('-', '/') + '</th>').join('') + '<th>合計</th></tr></thead><tbody>' +
+      keys.map((k) => '<tr><td>' + LABELS[k] + '</td>' + days.map((d) => '<td class="n">' + ((s.days[d] || {})[k] || 0) + '</td>').join('') + '<td class="n">' + (s.total[k] || 0) + '</td></tr>').join('') + '</tbody></table>';
+  }
+  $('#clear').onclick = () => { if (confirm('あそばれた回数をすべて消します。元に戻せません。よろしいですか？')) { K.clearStats(); renderStats(); } };
+})();
+</script>
+</body>
+</html>
