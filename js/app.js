@@ -36,7 +36,7 @@
     }
     const defects = ['dust', 'cut', 'chip', 'scratch'];
     const chips = busy ? shuffle(['none', 'none'].concat(shuffle(defects).slice(0, 3))) : shuffle(['none', 'none', 'none', 'none'].concat(defects));
-    G = { worn: {}, showered: 0, shower: 0, specks, lit: 0, chips, ci: 0, right: 0, wrongAt: -1, lock: false, delivered: {}, lastProd: null, done: false };
+    G = { worn: {}, showered: 0, shower: 0, specks, lit: 0, chips, ci: 0, right: 0, wrongAt: -1, camMode: '', camNote: '', lock: false, delivered: {}, lastProd: null, done: false };
   }
 
   // カメラで本人を映すか（管理画面で切れる。https／localhost のときだけ）
@@ -184,7 +184,7 @@
     main.innerHTML = `<section class="screen" id="s-g1">
       ${head(t.g1Title, allWorn ? t.g1ShowerHint : t.g1Hint)}
       <div class="play">
-        <div class="stage"><div class="cam-stage" id="camStage" hidden><div class="wind" id="camWind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div><p class="cam-msg" id="camMsg" aria-live="polite"></p><p class="cam-note">${esc(t.camNote)}</p></div><div class="person" id="person">${ART.person()}<div class="wind" id="wind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div></div></div>
+        <div class="stage"><div class="cam-ask" id="camAsk" hidden><p class="cam-ask-t">${esc(t.camAsk)}</p><p class="cam-ask-n">${esc(t.camNote)}</p><div class="cam-ask-b"><button class="btn" type="button" id="cam-yes">${esc(t.camYes)}</button><button class="btn ghost" type="button" id="cam-no">${esc(t.camNo)}</button></div></div><p class="stage-msg" id="stageMsg" hidden></p><div class="cam-stage" id="camStage" hidden><button class="cam-off" type="button" id="cam-off">${esc(t.camToPic)}</button><div class="wind" id="camWind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div><p class="cam-msg" id="camMsg" aria-live="polite"></p><p class="cam-note">${esc(t.camNote)}</p></div><div class="person" id="person">${ART.person()}<div class="wind" id="wind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div></div></div>
         <div class="panel">
           <div class="parts">${parts.map((p) => `<button class="part-btn" type="button" data-part="${p}" aria-pressed="${!!G.worn[p]}"><span class="ic">${ART.partIcon[p]}</span>${esc(t.g1Parts[p])}</button>`).join('')}</div>
           <button class="charge" type="button" id="shower" ${allWorn ? '' : 'disabled'}><span class="fill"></span><span class="lbl">${esc(t.g1Shower)}</span></button>
@@ -195,25 +195,43 @@
     // カメラ：映れたら本人にスーツを重ねる。だめなら絵の人物のまま
     const camSync = (o) => { if (window.CAMSUIT) CAMSUIT.setState(o); };
     camSync({ worn: G.worn, dust: G.showered ? 0 : 1 - G.shower, wind: 0 });
-    if (useCamera()) {
-      const stageEl = $('#camStage');
+    // 映す前に「カメラで あそぶ／えで あそぶ」を えらぶ。エアシャワーが すんだら カメラは使わない
+    if (G.camNote) { const m = $('#stageMsg'); m.textContent = t.camFailed; m.hidden = false; G.camNote = ''; later(() => { m.hidden = true; }, 4000); }
+    if (useCamera() && !G.showered) {
+      const stageEl = $('#camStage'), ask = $('#camAsk');
       CAMSUIT.mount(stageEl);
       const showCam = () => {
         if (current !== 'g1' || !document.body.contains(stageEl)) return;
-        stageEl.hidden = false; person.hidden = true;
-        const tick = () => { $('#camMsg').textContent = !CAMSUIT.seenRecently && CAMSUIT.waitedLong ? t.camStand : ''; later(tick, 500); };
+        stageEl.hidden = false; person.hidden = true; ask.hidden = true;
+        const tick = () => { $('#camMsg').textContent = !CAMSUIT.on ? t.camLoading : !CAMSUIT.seenRecently && CAMSUIT.waitedLong ? t.camStand : ''; later(tick, 500); };
         tick();
       };
-      if (CAMSUIT.on) showCam();
-      else CAMSUIT.start(cfg.cameraId).then((ok) => { if (!ok) { K.track('cam_fail'); return; } if (current === 'g1') { K.track('cam_on'); showCam(); } else CAMSUIT.stop(); });
+      const startCam = () => {
+        showCam();
+        if (CAMSUIT.on) return;
+        CAMSUIT.start(cfg.cameraId).then((ok) => {
+          if (current !== 'g1' || G.camMode !== 'cam' || G.showered || !idleEl.hidden || document.hidden) { CAMSUIT.stop(); return; }
+          if (!ok) { camFallback('start'); return; }
+          if (CAMSUIT.fellBack) K.track('cam_fallback_device');
+          if (!G.camCounted) { G.camCounted = true; K.track('cam_on'); }
+        });
+      };
+      if (G.camMode === 'cam') startCam();
+      else if (!G.camMode) {
+        ask.hidden = false; person.classList.add('dim');
+        $('#cam-yes').addEventListener('click', () => { G.camMode = 'cam'; person.classList.remove('dim'); startCam(); });
+        $('#cam-no').addEventListener('click', () => { G.camMode = 'pic'; K.track('cam_declined'); ask.hidden = true; person.classList.remove('dim'); });
+      }
+      $('#cam-off').addEventListener('click', () => { G.camMode = 'pic'; CAMSUIT.stop(); K.track('cam_declined'); stageEl.hidden = true; person.hidden = false; });
     }
     main.querySelectorAll('.part-btn').forEach((b) => b.addEventListener('click', () => {
       const p = b.dataset.part;
       if (G.worn[p]) return;
       G.worn[p] = true; b.setAttribute('aria-pressed', 'true'); person.classList.add('on-' + p); camSync({ worn: G.worn });
+      if (G.camMode === 'cam' && window.CAMSUIT && CAMSUIT.on && parts.every((x) => G.worn[x])) K.track('cam_dressed');
       if (parts.every((x) => G.worn[x])) { $('#shower').disabled = false; $('.hint').textContent = t.g1ShowerHint; }
     }));
-    const fact1 = () => showFact({ kicker: '1 / 5', title: t.g1FactT, body: t.g1Fact, adult: t.g1Adult, pic: `<div style="width:100%;height:100%">${ART.partIcon.hood}</div>`, onNext: () => go('g2') });
+    const fact1 = () => { if (window.CAMSUIT) CAMSUIT.stop(); $('#camStage').hidden = true; person.hidden = false; showFact({ kicker: '1 / 5', title: t.g1FactT, body: t.g1Fact, adult: t.g1Adult, pic: `<div style="width:100%;height:100%">${ART.partIcon.hood}</div>`, onNext: () => go('g2') }); };
     if (G.showered) { person.classList.add('blown'); $('#shower').disabled = true; fact1(); return; }
     chargeButton($('#shower'), {
       rate: 0.8, init: G.shower,
@@ -225,6 +243,22 @@
       },
     });
   };
+
+  const idleEl = $('#idle');
+  function camFallback(reason) {
+    K.track('cam_fail');
+    if (!G || current !== 'g1') return;
+    G.camMode = 'pic'; G.camNote = reason;
+    go('g1', { quiet: true });
+  }
+  if (window.CAMSUIT) CAMSUIT.onFail = (reason) => camFallback(reason);
+  // 画面が かくれたら カメラを止め、もどったら つづきから
+  const camShouldRun = () => current === 'g1' && G && G.camMode === 'cam' && !G.showered && !$('#fact');
+  document.addEventListener('visibilitychange', () => {
+    if (!window.CAMSUIT) return;
+    if (document.hidden) CAMSUIT.stop();
+    else if (camShouldRun() && idleEl.hidden) go('g1', { quiet: true });
+  });
 
   // ---------- 2 ウエハーを あらう ----------
   RENDER.g2 = () => {
@@ -330,7 +364,7 @@
         chip.appendChild(ring);
       }
       const correct = defect === 'none' ? 'ok' : 'ng';
-      if (!right) (correct === 'ok' ? okB : ngB).classList.add('answer');
+      if (!right) { (correct === 'ok' ? okB : ngB).classList.add('answer'); $('.chip-slot').classList.add('review'); }
       const advance = () => { chip.classList.add(correct === 'ok' ? 'fly-ok' : 'fly-ng'); later(() => { G.lock = false; go('g4'); }, 450); };
       if (right) later(advance, 700);
       else {
@@ -537,19 +571,18 @@
   $('#btn-lang').addEventListener('click', () => setLang(lang === 'ja' ? 'zh' : 'ja'));
 
   // ---------- 放置 ----------
-  const idleEl = $('#idle');
   function hideIdle() { idleEl.hidden = true; frame.inert = false; }
   function resetAll(why) { hideIdle(); setSize(false); lang = cfg.lang; G = null; Q = null; go('attract'); K.track(why === 'restart' ? 'restart' : 'reset'); }
   const idleWatch = K.createIdleWatch({
     idleSeconds: cfg.busy ? Math.min(cfg.idleSeconds, 60) : cfg.idleSeconds, countdownSeconds: cfg.countdownSeconds,
     isActive: () => current !== 'attract',
     onWarn: (left) => {
-      if (idleEl.hidden) { idleEl.hidden = false; frame.inert = true; $('#idle-keep').focus({ preventScroll: true }); }
+      if (idleEl.hidden) { idleEl.hidden = false; frame.inert = true; $('#idle-keep').focus({ preventScroll: true }); if (window.CAMSUIT) CAMSUIT.stop(); }
       $('#idle-count').textContent = String(left);
       $('#idle-lead').textContent = T().idleLead(left);
     },
     // 確認中のタップは確認画面が受け止める（下の画面へ指が抜けないように）
-    onResume: () => hideIdle(),
+    onResume: () => { hideIdle(); if (camShouldRun()) go('g1', { quiet: true }); },
     onReset: resetAll,
   });
   idleEl.addEventListener('click', (e) => { e.stopPropagation(); });

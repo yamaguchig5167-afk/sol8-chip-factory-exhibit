@@ -88,7 +88,7 @@
 (function () {
   const K = window.KIOSK;
   const $ = (s) => document.querySelector(s);
-  const LABELS = { session: '待機画面から始めた回数', game_start: 'しごと体験 はじめた', game_done: 'しごと体験 さいごまで', quiz_lv1: 'クイズ ようちえん', quiz_lv2: 'クイズ 小1〜3', quiz_lv3: 'クイズ 小4〜6・おとな', cert_game: '認定カード（体験）', cert_quiz: '認定カード（クイズ）', lang_zh: '繁體中文に切替', cam_on: 'カメラで着替えた', cam_fail: 'カメラを使えなかった', reset: '放置で最初に戻った', restart: '「はじめから」を押した', error: 'エラー' };
+  const LABELS = { session: '待機画面から始めた回数', game_start: 'しごと体験 はじめた', game_done: 'しごと体験 さいごまで', quiz_lv1: 'クイズ ようちえん', quiz_lv2: 'クイズ 小1〜3', quiz_lv3: 'クイズ 小4〜6・おとな', cert_game: '認定カード（体験）', cert_quiz: '認定カード（クイズ）', lang_zh: '繁體中文に切替', cam_on: 'カメラで遊び始めた', cam_dressed: 'カメラで4つとも着た', cam_declined: '「えで あそぶ」を選んだ', cam_fail: 'カメラを使えなかった／途中で止まった', cam_fallback_device: '選んだカメラがなく標準カメラを使った', reset: '放置で最初に戻った', restart: '「はじめから」を押した', error: 'エラー' };
   const saved = () => { try { return JSON.parse(localStorage.getItem('chipx.config') || '{}') || {}; } catch (e) { return {}; } };
   const cfg = Object.assign({}, K.DEFAULTS, saved());
   $('#back1').onclick = $('#back2').onclick = () => { location.href = './index.html'; };
@@ -114,22 +114,24 @@
     catch (e) { box.hidden = true; note.style.color = '#B63D42'; note.textContent = 'アドレスが長すぎて QR を作れません。短いアドレスにしてください。'; }
   };
   // カメラを確かめる：許可をとって一覧を出し、選んだカメラを小さく映す（映像は保存しない）
-  let prevStream = null;
-  const stopPrev = () => { if (prevStream) { prevStream.getTracks().forEach((t) => t.stop()); prevStream = null; } $('#camPrev').hidden = true; };
+  let prevStream = null, prevTimer = 0;
+  const stopPrev = () => { clearTimeout(prevTimer); if (prevStream) { prevStream.getTracks().forEach((t) => t.stop()); prevStream = null; } $('#camPrev').hidden = true; };
   $('#camCheck').onclick = async () => {
     const note = $('#camNote');
     if (location.protocol === 'file:' || !window.isSecureContext || !navigator.mediaDevices) { note.style.color = '#B63D42'; note.textContent = 'カメラは https で開いたときだけ使えます（USB の file:// では使えません）。'; return; }
     try {
       stopPrev();
       const id = $('#cameraId').value;
-      prevStream = await navigator.mediaDevices.getUserMedia({ video: id ? { deviceId: { exact: id } } : true, audio: false });
+      let missing = false;
+      try { prevStream = await navigator.mediaDevices.getUserMedia({ video: id ? { deviceId: { exact: id } } : true, audio: false }); }
+      catch (e) { if (!id || e.name === 'NotAllowedError') throw e; missing = true; prevStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
       const v = $('#camPrev'); v.srcObject = prevStream; v.hidden = false; await v.play();
       const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
       const sel = $('#cameraId'), keep = sel.value;
       sel.innerHTML = '<option value="">端末の標準のカメラ</option>' + cams.map((d, i) => '<option value="' + d.deviceId.replace(/"/g, '') + '">' + (d.label || ('カメラ ' + (i + 1))).replace(/[<>&"]/g, '') + '</option>').join('');
-      sel.value = keep;
-      note.style.color = ''; note.textContent = 'カメラ ' + cams.length + ' 台。映り方を見て選び、保存してください（10 秒で映像を止めます）。';
-      setTimeout(stopPrev, 10000);
+      sel.value = cams.some((d) => d.deviceId === keep) ? keep : '';
+      note.style.color = missing ? '#B63D42' : ''; note.textContent = (missing ? '保存したカメラが見つからないので、標準のカメラを映しています。選び直して保存してください。' : '') + 'カメラ ' + cams.length + ' 台。映り方を見て選び、保存してください（10 秒で映像を止めます）。';
+      prevTimer = setTimeout(stopPrev, 10000);
     } catch (e) { stopPrev(); note.style.color = '#B63D42'; note.textContent = e && e.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザのアドレス欄の鍵マークから許可してください。' : 'カメラを使えませんでした（' + (e && e.name || 'エラー') + '）'; }
   };
   $('#cameraId').onchange = () => { if (prevStream) $('#camCheck').onclick(); };

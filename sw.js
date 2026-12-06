@@ -1,6 +1,6 @@
 /* オフライン起動用（http で配ったときだけ使う。USB の file:// では使わない）
    版を上げるときは VERSION を変える。全部取り込めたときだけ新しい版に切り替える */
-const VERSION = 'chipx-2026-12-06f';
+const VERSION = 'chipx-2026-12-06g';
 const FILES = ['./', './index.html', './admin.html', './css/style.css', './js/qrc.min.js', './js/content.js', './js/art.js', './js/kiosk.js', './js/camsuit.js', './js/app.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

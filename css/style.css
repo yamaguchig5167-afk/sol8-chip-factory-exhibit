@@ -115,6 +115,13 @@ h1 { font-size: var(--t-title); line-height: 1.2; margin: 0; letter-spacing: .02
 .panel { display: flex; flex-direction: column; gap: var(--s3); justify-content: center; }
 
 /* 1 きがえ */
+.cam-ask { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); padding: var(--s4); border-radius: calc(var(--r) * 2); background: rgba(7, 16, 20, .82); text-align: center; }
+.cam-ask-t { margin: 0; font-size: var(--t-lead); font-weight: 800; }
+.cam-ask-n { margin: 0; font-size: var(--t-body); color: var(--sub, #B9CDD3); }
+.cam-ask-b { display: flex; gap: var(--s3); flex-wrap: wrap; justify-content: center; }
+.person.dim { opacity: .35; }
+.stage-msg { position: absolute; bottom: var(--s2); left: 50%; transform: translateX(-50%); z-index: 4; margin: 0; padding: var(--s2) var(--s4); border-radius: 999px; background: rgba(7, 16, 20, .85); font-size: var(--t-body); font-weight: 700; white-space: nowrap; }
+.cam-off { position: absolute; top: var(--s2); right: var(--s2); z-index: 4; min-height: var(--touch); min-width: calc(var(--u) * 160); padding: 0 var(--s3); border-radius: 999px; border: calc(var(--u) * 2) solid rgba(255, 255, 255, .5); background: rgba(7, 16, 20, .7); color: #fff; font: inherit; font-size: var(--t-body); font-weight: 700; }
 .cam-stage { position: relative; width: 100%; height: calc(var(--u) * 640); border-radius: calc(var(--r) * 2); overflow: hidden; background: #000; box-shadow: inset 0 0 0 calc(var(--u) * 3) rgba(92, 200, 215, .5); }
 .cam-stage .cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .cam-stage .cam-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -183,6 +190,8 @@ h1 { font-size: var(--t-title); line-height: 1.2; margin: 0; letter-spacing: .02
 .chip-slot { position: relative; height: calc(var(--u) * 520); display: grid; place-items: center; }
 .chip-card { position: relative; width: calc(var(--u) * 420); height: calc(var(--u) * 420); border-radius: var(--r); background: radial-gradient(circle, rgba(92, 200, 215, .18), transparent 70%); touch-action: none; cursor: grab; transition: transform .35s var(--ease), opacity .35s; }
 .chip-card.dragging { transition: none; cursor: grabbing; filter: drop-shadow(0 calc(var(--u) * 20) calc(var(--u) * 30) rgba(0, 0, 0, .5)); }
+.chip-slot.review .chip-card { transform: translateY(calc(var(--u) * -120)) scale(.6); }
+.chip-slot.review .chip-card.fly-ok { transform: translate(-120%, calc(var(--u) * -120)) scale(.3); opacity: 0; } .chip-slot.review .chip-card.fly-ng { transform: translate(120%, calc(var(--u) * -120)) scale(.3); opacity: 0; }
 .chip-card.fly-ok { transform: translateX(-120%) scale(.4); opacity: 0; } .chip-card.fly-ng { transform: translateX(120%) scale(.4); opacity: 0; }
 .chip-card .ring { position: absolute; width: calc(var(--u) * 140); height: calc(var(--u) * 140); margin: calc(var(--u) * -70) 0 0 calc(var(--u) * -70); border: calc(var(--u) * 9) solid #FFFFFF; box-shadow: 0 0 0 calc(var(--u) * 6) var(--bad), inset 0 0 0 calc(var(--u) * 6) var(--bad); border-radius: 50%; animation: ring 1s ease-in-out infinite; pointer-events: none; }
 @keyframes ring { 50% { transform: scale(1.15); } }

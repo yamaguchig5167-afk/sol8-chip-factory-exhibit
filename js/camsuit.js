@@ -12,8 +12,8 @@
     worn: {}, dust: 1, wind: 0, fail: 0, inferMs: 0, frames: 0, deviceId: '',
     small: null, sctx: null,
     // 体の輪郭（人がいる所）。推定のたびに前回と混ぜて、ふちのちらつきを抑える
-    maskBuf: null, maskImg: null, mcv: null, mctx: null, maskAt: 0,
-    L: {},
+    maskBuf: null, maskImg: null, mcv: null, mctx: null, maskAt: 0, cur: null,
+    L: {}, pending: null, onFail: null, fellBack: false, dirty: true, lastDrawT: -1, drawMs: 0,
   };
 
   function supported() {
@@ -36,18 +36,33 @@
   }
 
   // カメラを点けて、骨格の推定を始める。うまくいけば true
-  async function start(deviceId) {
-    if (!supported()) return false;
-    if (S.on) return true;
+  function start(deviceId) {
+    if (!supported()) return Promise.resolve(false);
+    if (S.on) return Promise.resolve(true);
+    if (S.pending) return S.pending;
     const gen = ++S.gen;
-    S.deviceId = deviceId || '';
+    let timer = 0;
+    const timeout = new Promise(function (res) { timer = setTimeout(function () { res('timeout'); }, 15000); });
+    S.pending = Promise.race([startInner(deviceId, gen), timeout]).then(function (r) {
+      clearTimeout(timer); S.pending = null;
+      if (r === true && gen === S.gen) return true;
+      if (gen === S.gen) stop();
+      return false;
+    });
+    return S.pending;
+  }
+  async function startInner(deviceId, gen) {
+    S.deviceId = deviceId || ''; S.fellBack = false;
+    let st = null;
+    const stale = function () { if (st) { st.getTracks().forEach(function (t) { t.stop(); }); if (S.stream === st) S.stream = null; } return false; };
     try {
       const want = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
-      let st;
       try { st = await navigator.mediaDevices.getUserMedia({ video: S.deviceId ? Object.assign({ deviceId: { exact: S.deviceId } }, want) : want, audio: false }); }
-      catch (e) { if (!S.deviceId || e.name === 'NotAllowedError') throw e; st = await navigator.mediaDevices.getUserMedia({ video: want, audio: false }); }
-      if (gen !== S.gen) { st.getTracks().forEach(function (t) { t.stop(); }); return false; }
+      catch (e) { if (!S.deviceId || e.name === 'NotAllowedError') throw e; st = await navigator.mediaDevices.getUserMedia({ video: want, audio: false }); S.fellBack = true; }
+      if (gen !== S.gen) return stale();
       S.stream = st;
+      // カメラが外れた・止まった → 絵に もどす
+      st.getVideoTracks().forEach(function (t) { t.addEventListener('ended', function () { if (S.stream === st) fail('ended'); }); });
       if (!S.video) {
         S.video = document.createElement('video'); S.video.className = 'cam-video';
         S.video.muted = true; S.video.playsInline = true; S.video.setAttribute('aria-hidden', 'true');
@@ -58,16 +73,20 @@
       S.video.srcObject = st;
       await S.video.play();
       await load();
-      if (gen !== S.gen) { stop(); return false; }
-      S.on = true; S.people = []; S.seenAt = 0; S.startedAt = performance.now(); S.fail = 0; S.frames = 0;
+      if (gen !== S.gen) return stale();
+      S.on = true; S.people = []; S.seenAt = 0; S.startedAt = performance.now(); S.fail = 0; S.frames = 0; S.dirty = true;
       if (S.host) mount(S.host);
       loop(gen);
       return true;
     } catch (e) {
-      stop();
+      if (gen !== S.gen) return stale();
+      stale();
       return false;
     }
   }
+
+  // 動いている途中で だめになったとき：止めて、app.js に知らせる
+  function fail(reason) { const was = S.on; stop(); if (was && S.onFail) S.onFail(reason); }
 
   function stop() {
     S.gen++; S.on = false;
@@ -75,6 +94,8 @@
     if (S.stream) { S.stream.getTracks().forEach(function (t) { t.stop(); }); S.stream = null; }
     if (S.video) { S.video.srcObject = null; }
     S.people = [];
+    S.maskAt = 0; if (S.maskBuf) S.maskBuf.fill(0);
+    if (S.ctx && S.canvas) { S.ctx.setTransform(1, 0, 0, 1, 0, 0); S.ctx.clearRect(0, 0, S.canvas.width, S.canvas.height); }
   }
 
   // 描く場所（しごと1の舞台）に、映像と重ね絵を入れる
@@ -88,6 +109,7 @@
     if (o.worn) S.worn = Object.assign({}, o.worn);
     if (o.dust != null) S.dust = o.dust;
     if (o.wind != null) S.wind = o.wind;
+    S.dirty = true;
   }
 
   // ---------- 推定のくりかえし ----------
@@ -108,9 +130,14 @@
           track(r && r.landmarks ? r.landmarks : [], now);
           absorbMasks(r, w, h, now);
           S.fail = 0;
-        } catch (e) { if (++S.fail > 30) { stop(); return; } }
+          S.dirty = true;
+        } catch (e) { if (++S.fail > 30) { fail('infer'); return; } }
       }
-      draw(now);
+      // 描き直すのは、映像が新しくなったとき・状態が変わったとき・風が吹いているときだけ
+      if (S.dirty || v.currentTime !== S.lastDrawT || S.wind > 0) {
+        S.lastDrawT = v.currentTime; S.dirty = false;
+        const t1 = performance.now(); draw(now); S.drawMs = S.drawMs * 0.85 + (performance.now() - t1) * 0.15;
+      }
       loop(gen);
     });
   }
@@ -166,6 +193,7 @@
   function absorbMasks(r, w, h, now) {
     const ms = (r && r.segmentationMasks) || [];
     if (!ms.length) { if (r && r.landmarks && !r.landmarks.length && S.maskBuf) { S.maskBuf.fill(0); } return; }
+    if (!S.on) { ms.forEach(function (m) { try { m.close(); } catch (e) { /* */ } }); return; }
     const n = w * h;
     if (!S.maskBuf || S.maskBuf.length !== n) {
       S.maskBuf = new Float32Array(n);
@@ -173,13 +201,11 @@
       S.maskImg = S.mctx.createImageData(w, h);
       const d = S.maskImg.data; for (let i = 0; i < n; i++) { d[i * 4] = 255; d[i * 4 + 1] = 255; d[i * 4 + 2] = 255; }
     }
-    const cur = new Float32Array(n);
-    ms.forEach(function (m) {
-      try {
-        const a = m.getAsFloat32Array();
-        if (a.length === n) { for (let i = 0; i < n; i++) if (a[i] > cur[i]) cur[i] = a[i]; }
-      } finally { m.close(); }
-    });
+    if (!S.cur || S.cur.length !== n) S.cur = new Float32Array(n);
+    const cur = S.cur; cur.fill(0);
+    try {
+      ms.forEach(function (m) { const a = m.getAsFloat32Array(); if (a.length === n) { for (let i = 0; i < n; i++) if (a[i] > cur[i]) cur[i] = a[i]; } });
+    } finally { ms.forEach(function (m) { try { m.close(); } catch (e) { /* もう閉じている */ } }); }
     const buf = S.maskBuf, d = S.maskImg.data;
     for (let i = 0; i < n; i++) {
       const v = buf[i] * 0.35 + cur[i] * 0.65; buf[i] = v;
@@ -244,22 +270,22 @@
   }
 
   function drawReal(g, people, V, now) {
-    const W = V.W, H = V.H, dpr = V.dpr, worn = S.worn;
+    const W = V.W, H = V.H, dpr = Math.min(V.dpr, 1), half = dpr * 0.5, worn = S.worn;
     const any = worn.hood || worn.gloves || worn.boots;
     const Gs = people.map(function (o) { return { L: o.L, p: o.p, k: geo(o.L) }; }).filter(function (o) { return o.k.sw > 12; });
     if (any) {
       // 陰影だけの映像（服のしわ・からだの丸みを生地にうつす）
-      const shade = layer('shade', W, H, dpr);
-      shade.g.filter = 'grayscale(1) blur(' + (2.2 * dpr).toFixed(1) + 'px)';
+      const shade = layer('shade', W, H, half);
+      shade.g.filter = 'grayscale(1) blur(' + (2.2 * half).toFixed(1) + 'px)';
       mirrored(shade.g, S.video, V);
       shade.g.globalCompositeOperation = 'color-dodge';
-      shade.g.filter = 'grayscale(1) blur(' + Math.round(10 * dpr) + 'px) invert(1)';
+      shade.g.filter = 'grayscale(1) blur(' + Math.max(2, Math.round(10 * half)) + 'px) invert(1)';
       mirrored(shade.g, S.video, V);
       shade.g.globalCompositeOperation = 'source-over'; shade.g.filter = 'none';
       // 少しだけ明るく持ち上げて、生地の白を保つ
       shade.g.globalCompositeOperation = 'screen'; shade.g.fillStyle = 'rgba(40,40,40,1)'; shade.g.fillRect(0, 0, W, H); shade.g.globalCompositeOperation = 'source-over';
       // 体の輪郭
-      const body = layer('body', W, H, dpr);
+      const body = layer('body', W, H, half);
       body.g.filter = 'blur(1.2px)'; mirrored(body.g, S.mcv, V); body.g.filter = 'none';
 
       const paint = function (name, base, shadeAlpha, region) {
@@ -579,6 +605,9 @@
     get people() { return S.people.length; },
     get seenRecently() { return S.on && performance.now() - S.seenAt < 1200; },
     get waitedLong() { return S.on && performance.now() - Math.max(S.seenAt, S.startedAt) > 1500; },
-    get stats() { return { on: S.on, people: S.people.length, inferMs: Math.round(S.inferMs), frames: S.frames, live: !!(S.stream && S.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) }; },
+    simulateFail: function (reason) { fail(reason || 'test'); },
+    set onFail(fn) { S.onFail = fn; },
+    get fellBack() { return S.fellBack; },
+    get stats() { return { on: S.on, people: S.people.length, inferMs: Math.round(S.inferMs), drawMs: Math.round(S.drawMs * 10) / 10, frames: S.frames, live: !!(S.stream && S.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) }; },
   };
 })();
