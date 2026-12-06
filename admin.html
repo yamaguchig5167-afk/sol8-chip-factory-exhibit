@@ -31,6 +31,7 @@
   .msg { font-weight: 700; color: #16856A; min-height: calc(var(--u) * 40); }
   .qrbox { width: calc(var(--u) * 260); height: calc(var(--u) * 260); background: #fff; border: 2px solid #C9CCCF; }
   .qrbox svg { width: 100%; height: 100%; display: block; }
+  .camprev { width: calc(var(--u) * 320); height: calc(var(--u) * 180); background: #000; transform: scaleX(-1); }
   .gate { max-width: calc(var(--u) * 800); margin: 12vh auto; padding: 0 6vw; }
 </style>
 </head>
@@ -66,6 +67,12 @@
     <div><label for="idleSeconds">さわられないとき、最初に戻すまで（秒）<small>30〜600。確認の 10 秒はこの後に出ます。</small></label><input id="idleSeconds" type="number" min="30" max="600" step="10"></div>
   </div>
   <label class="check"><input id="busy" type="checkbox">混雑モード（チップ 5 こ・ちり 6 こ・クイズ 2 もんで 1 組を短くする。放置の確認が出るまでを最大 60 秒にする）</label>
+  <label class="check"><input id="camera" type="checkbox">しごと1で、カメラに映った本人にクリーンスーツを重ねる（https で開いたときだけ。映像は保存も送信もしない）</label>
+  <div class="row">
+    <div><label for="cameraId">使うカメラ<small>「カメラを確かめる」を押すと一覧が出ます。空なら端末の標準のカメラ。</small></label><select id="cameraId"><option value="">端末の標準のカメラ</option></select></div>
+    <div class="bar"><button class="ghost" id="camCheck" type="button">カメラを確かめる</button><video id="camPrev" class="camprev" muted playsinline hidden></video></div>
+  </div>
+  <p class="note" id="camNote">初めて使うときは、ブラウザの「カメラの使用を許可」で許可してください。会場では、立つ場所から全身が映るかも確かめてください。</p>
   <label for="newPin">暗証番号を変える<small>4〜8 けたの数字。空なら変えません。</small></label>
   <input id="newPin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
   <div class="bar"><button id="save" type="button">保存する</button><button class="ghost" id="back2" type="button">展示にもどる</button></div>
@@ -81,7 +88,7 @@
 (function () {
   const K = window.KIOSK;
   const $ = (s) => document.querySelector(s);
-  const LABELS = { session: '待機画面から始めた回数', game_start: 'しごと体験 はじめた', game_done: 'しごと体験 さいごまで', quiz_lv1: 'クイズ ようちえん', quiz_lv2: 'クイズ 小1〜3', quiz_lv3: 'クイズ 小4〜6・おとな', cert_game: '認定カード（体験）', cert_quiz: '認定カード（クイズ）', lang_zh: '繁體中文に切替', reset: '放置で最初に戻った', restart: '「はじめから」を押した', error: 'エラー' };
+  const LABELS = { session: '待機画面から始めた回数', game_start: 'しごと体験 はじめた', game_done: 'しごと体験 さいごまで', quiz_lv1: 'クイズ ようちえん', quiz_lv2: 'クイズ 小1〜3', quiz_lv3: 'クイズ 小4〜6・おとな', cert_game: '認定カード（体験）', cert_quiz: '認定カード（クイズ）', lang_zh: '繁體中文に切替', cam_on: 'カメラで着替えた', cam_fail: 'カメラを使えなかった', reset: '放置で最初に戻った', restart: '「はじめから」を押した', error: 'エラー' };
   const saved = () => { try { return JSON.parse(localStorage.getItem('chipx.config') || '{}') || {}; } catch (e) { return {}; } };
   const cfg = Object.assign({}, K.DEFAULTS, saved());
   $('#back1').onclick = $('#back2').onclick = () => { location.href = './index.html'; };
@@ -92,7 +99,8 @@
   $('#pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#enter').click(); });
   function fill() {
     ['companyName', 'msgJa', 'msgZh', 'qrUrl', 'idleSeconds'].forEach((k) => { $('#' + k).value = cfg[k]; });
-    $('#lang').value = cfg.lang; $('#busy').checked = !!cfg.busy;
+    $('#lang').value = cfg.lang; $('#busy').checked = !!cfg.busy; $('#camera').checked = cfg.camera !== false;
+    if (cfg.cameraId) { const o = document.createElement('option'); o.value = cfg.cameraId; o.textContent = '保存したカメラ'; $('#cameraId').appendChild(o); $('#cameraId').value = cfg.cameraId; }
     renderStats();
   }
   // QR の行き先：https で、ホスト名があること
@@ -105,6 +113,26 @@
     try { box.innerHTML = qrSvg(url); box.hidden = false; note.style.color = ''; note.textContent = 'この QR を手元のスマホで読み取り、行き先が正しいか確かめてください。'; }
     catch (e) { box.hidden = true; note.style.color = '#B63D42'; note.textContent = 'アドレスが長すぎて QR を作れません。短いアドレスにしてください。'; }
   };
+  // カメラを確かめる：許可をとって一覧を出し、選んだカメラを小さく映す（映像は保存しない）
+  let prevStream = null;
+  const stopPrev = () => { if (prevStream) { prevStream.getTracks().forEach((t) => t.stop()); prevStream = null; } $('#camPrev').hidden = true; };
+  $('#camCheck').onclick = async () => {
+    const note = $('#camNote');
+    if (location.protocol === 'file:' || !window.isSecureContext || !navigator.mediaDevices) { note.style.color = '#B63D42'; note.textContent = 'カメラは https で開いたときだけ使えます（USB の file:// では使えません）。'; return; }
+    try {
+      stopPrev();
+      const id = $('#cameraId').value;
+      prevStream = await navigator.mediaDevices.getUserMedia({ video: id ? { deviceId: { exact: id } } : true, audio: false });
+      const v = $('#camPrev'); v.srcObject = prevStream; v.hidden = false; await v.play();
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+      const sel = $('#cameraId'), keep = sel.value;
+      sel.innerHTML = '<option value="">端末の標準のカメラ</option>' + cams.map((d, i) => '<option value="' + d.deviceId.replace(/"/g, '') + '">' + (d.label || ('カメラ ' + (i + 1))).replace(/[<>&"]/g, '') + '</option>').join('');
+      sel.value = keep;
+      note.style.color = ''; note.textContent = 'カメラ ' + cams.length + ' 台。映り方を見て選び、保存してください（10 秒で映像を止めます）。';
+      setTimeout(stopPrev, 10000);
+    } catch (e) { stopPrev(); note.style.color = '#B63D42'; note.textContent = e && e.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザのアドレス欄の鍵マークから許可してください。' : 'カメラを使えませんでした（' + (e && e.name || 'エラー') + '）'; }
+  };
+  $('#cameraId').onchange = () => { if (prevStream) $('#camCheck').onclick(); };
   $('#save').onclick = () => {
     const url = $('#qrUrl').value.trim();
     if (url && !checkUrl(url)) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = 'QR の行き先は https:// から始まる正しいアドレスを入れてください'; return; }
@@ -113,7 +141,7 @@
     if (pin && !/^\d{4,8}$/.test(pin)) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = '暗証番号は 4〜8 けたの数字です'; return; }
     const idle = Math.min(600, Math.max(30, Number($('#idleSeconds').value) || 90));
     const busy = $('#busy').checked; // 混雑モードの 60 秒は展示側で当てる（ここの秒数は通常時の値として残す）
-    const patch = { companyName: $('#companyName').value.trim(), msgJa: $('#msgJa').value.trim(), msgZh: $('#msgZh').value.trim(), qrUrl: url, lang: $('#lang').value, idleSeconds: idle, busy };
+    const patch = { companyName: $('#companyName').value.trim(), msgJa: $('#msgJa').value.trim(), msgZh: $('#msgZh').value.trim(), qrUrl: url, lang: $('#lang').value, idleSeconds: idle, busy, camera: $('#camera').checked, cameraId: $('#cameraId').value };
     if (pin) patch.pin = pin;
     try { Object.assign(cfg, K.saveConfig(patch)); }
     catch (e) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = '保存できませんでした（このブラウザでは端末に保存できません）。README の「USB で使うとき」を確認してください。'; return; }

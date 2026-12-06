@@ -1,0 +1,4 @@
+mp/ の中身（vision_bundle.js（元の名前は vision_bundle.mjs。どのサーバーでも JavaScript として配られるよう拡張子だけ変更）・wasm/・pose_landmarker_full.task）は Google の MediaPipe Tasks Vision 1.2.0 と公開モデルです。
+ライセンス：Apache License 2.0（全文は LICENSE-Apache-2.0.txt）
+出典：https://www.npmjs.com/package/@mediapipe/tasks-vision ／ https://storage.googleapis.com/mediapipe-models/
+中身には手を加えていません。

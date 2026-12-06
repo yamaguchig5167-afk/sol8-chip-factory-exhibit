@@ -39,9 +39,14 @@
     G = { worn: {}, showered: 0, shower: 0, specks, lit: 0, chips, ci: 0, right: 0, wrongAt: -1, lock: false, delivered: {}, lastProd: null, done: false };
   }
 
+  // カメラで本人を映すか（管理画面で切れる。https／localhost のときだけ）
+  const useCamera = () => !!(cfg.camera && window.CAMSUIT && CAMSUIT.supported());
+
   // ---------- 画面の移動 ----------
   function go(name, opts) {
     clearTimers();
+    if (name !== 'g1' && window.CAMSUIT) CAMSUIT.stop();
+    if (name === 'home' && useCamera()) CAMSUIT.load().catch(() => {});
     closeFact();
     if (G) G.lock = false;
     if (STEPS.includes(name) && !G) newGame();
@@ -179,7 +184,7 @@
     main.innerHTML = `<section class="screen" id="s-g1">
       ${head(t.g1Title, allWorn ? t.g1ShowerHint : t.g1Hint)}
       <div class="play">
-        <div class="stage"><div class="person" id="person">${ART.person()}<div class="wind" id="wind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div></div></div>
+        <div class="stage"><div class="cam-stage" id="camStage" hidden><div class="wind" id="camWind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div><p class="cam-msg" id="camMsg" aria-live="polite"></p><p class="cam-note">${esc(t.camNote)}</p></div><div class="person" id="person">${ART.person()}<div class="wind" id="wind">${[18, 34, 52, 68, 84].map((y, i) => `<i style="top:${y}%;left:${i % 2 ? 10 : 0}%;width:${50 + i * 6}%;animation-delay:${i * 0.13}s"></i>`).join('')}</div></div></div>
         <div class="panel">
           <div class="parts">${parts.map((p) => `<button class="part-btn" type="button" data-part="${p}" aria-pressed="${!!G.worn[p]}"><span class="ic">${ART.partIcon[p]}</span>${esc(t.g1Parts[p])}</button>`).join('')}</div>
           <button class="charge" type="button" id="shower" ${allWorn ? '' : 'disabled'}><span class="fill"></span><span class="lbl">${esc(t.g1Shower)}</span></button>
@@ -187,20 +192,35 @@
       </div></section>`;
     const person = $('#person');
     parts.forEach((p) => person.classList.toggle('on-' + p, !!G.worn[p]));
+    // カメラ：映れたら本人にスーツを重ねる。だめなら絵の人物のまま
+    const camSync = (o) => { if (window.CAMSUIT) CAMSUIT.setState(o); };
+    camSync({ worn: G.worn, dust: G.showered ? 0 : 1 - G.shower, wind: 0 });
+    if (useCamera()) {
+      const stageEl = $('#camStage');
+      CAMSUIT.mount(stageEl);
+      const showCam = () => {
+        if (current !== 'g1' || !document.body.contains(stageEl)) return;
+        stageEl.hidden = false; person.hidden = true;
+        const tick = () => { $('#camMsg').textContent = !CAMSUIT.seenRecently && CAMSUIT.waitedLong ? t.camStand : ''; later(tick, 500); };
+        tick();
+      };
+      if (CAMSUIT.on) showCam();
+      else CAMSUIT.start(cfg.cameraId).then((ok) => { if (!ok) { K.track('cam_fail'); return; } if (current === 'g1') { K.track('cam_on'); showCam(); } else CAMSUIT.stop(); });
+    }
     main.querySelectorAll('.part-btn').forEach((b) => b.addEventListener('click', () => {
       const p = b.dataset.part;
       if (G.worn[p]) return;
-      G.worn[p] = true; b.setAttribute('aria-pressed', 'true'); person.classList.add('on-' + p);
+      G.worn[p] = true; b.setAttribute('aria-pressed', 'true'); person.classList.add('on-' + p); camSync({ worn: G.worn });
       if (parts.every((x) => G.worn[x])) { $('#shower').disabled = false; $('.hint').textContent = t.g1ShowerHint; }
     }));
     const fact1 = () => showFact({ kicker: '1 / 5', title: t.g1FactT, body: t.g1Fact, adult: t.g1Adult, pic: `<div style="width:100%;height:100%">${ART.partIcon.hood}</div>`, onNext: () => go('g2') });
     if (G.showered) { person.classList.add('blown'); $('#shower').disabled = true; fact1(); return; }
     chargeButton($('#shower'), {
       rate: 0.8, init: G.shower,
-      onProgress: (v, held) => { G.shower = v; $('#wind').classList.toggle('on', held || v >= 1); },
+      onProgress: (v, held) => { G.shower = v; $('#wind').classList.toggle('on', held || v >= 1); $('#camWind').classList.toggle('on', held || v >= 1); camSync({ dust: 1 - v, wind: held ? 1 : 0 }); },
       onDone: () => {
         G.showered = 1;
-        person.classList.add('blown');
+        person.classList.add('blown'); camSync({ dust: 0, wind: 0 });
         later(fact1, 1300);
       },
     });
@@ -550,6 +570,7 @@
     get screen() { return current; },
     setLang: (l) => setLang(l),
     newGame, get G() { return G; }, get Q() { return Q; },
+    get cam() { return window.CAMSUIT ? CAMSUIT.stats : null; },
     quizShow: (idx, answer) => { const q = window.QUIZ[idx]; Q = { lv: q.lv, items: [q], i: 0, right: 0, answered: answer == null ? null : answer, done: false }; go('quiz'); },
     fact: (n) => { if (!G) newGame(); const t = T(); const F = { 1: [t.g1FactT, t.g1Fact, t.g1Adult], 2: [t.g2FactT, t.g2Fact, t.g2Adult], 3: [t.g3FactT, t.g3Fact, t.g3Adult], 4: [t.g4FactT(7, 8), t.g4Fact, t.g4Adult] }[n]; go('g' + n); showFact({ kicker: n + ' / 5', title: F[0], body: F[1], adult: F[2], pic: ART.quizArt('etch'), onNext: () => {} }); },
   };

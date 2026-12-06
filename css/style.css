@@ -115,6 +115,13 @@ h1 { font-size: var(--t-title); line-height: 1.2; margin: 0; letter-spacing: .02
 .panel { display: flex; flex-direction: column; gap: var(--s3); justify-content: center; }
 
 /* 1 きがえ */
+.cam-stage { position: relative; width: 100%; height: calc(var(--u) * 640); border-radius: calc(var(--r) * 2); overflow: hidden; background: #000; box-shadow: inset 0 0 0 calc(var(--u) * 3) rgba(92, 200, 215, .5); }
+.cam-stage .cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.cam-stage .cam-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cam-stage .wind { z-index: 2; }
+.cam-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 3; padding: var(--s2) var(--s4); border-radius: 999px; background: rgba(7, 16, 20, .78); font-size: var(--t-lead); font-weight: 800; white-space: nowrap; }
+.cam-msg:empty { display: none; }
+.cam-note { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; z-index: 3; padding: var(--s1) var(--s3); background: linear-gradient(transparent, rgba(7, 16, 20, .85)); font-size: var(--t-note); text-align: center; }
 .person { height: calc(var(--u) * 620); width: calc(var(--u) * 470); position: relative; }
 .person .part { opacity: 0; transform: translateY(-14px) scale(.96); transform-origin: center; transition: all .45s var(--ease); }
 .person.on-hood .p-hood, .person.on-mask .p-mask, .person.on-gloves .p-gloves, .person.on-boots .p-boots { opacity: 1; transform: none; }
