@@ -3,7 +3,7 @@
 (function () {
   const CONFIG_KEY = 'chipx.config';
   const STATS_KEY = 'chipx.stats';
-  const DEFAULTS = { companyName: '', msgJa: '', msgZh: '', qrUrl: '', idleSeconds: 90, countdownSeconds: 10, lang: 'ja', busy: false, pin: '0000', nightlyReloadHour: 3, camera: true, cameraId: '' };
+  const DEFAULTS = { companyName: '', msgJa: '', msgZh: '', qrUrl: '', idleSeconds: 90, countdownSeconds: 10, lang: 'ja', busy: false, pin: '0000', nightlyReloadHour: 3, camera: true, cameraId: '', camQuality: 'normal' };
 
   function loadConfig() {
     let saved = {};

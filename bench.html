@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>実機チェック — チップ工場 たんけん</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+  body.bench { margin: 0; height: 100vh; overflow: hidden; background: #0A141A; color: #fff; font-family: var(--font, "BIZ UDPGothic", "BIZ UDPゴシック", sans-serif); font-size: calc(var(--u) * 30); }
+  .b-wrap { display: grid; grid-template-columns: calc(var(--u) * 850) 1fr; gap: calc(var(--u) * 20) calc(var(--u) * 48); padding: calc(var(--u) * 32) 6vw 0; }
+  .b-wrap h1 { grid-column: 1 / -1; margin: 0; font-size: calc(var(--u) * 48); }
+  .b-wrap .lead { grid-column: 1 / -1; margin: 0; color: #B9C9D1; font-size: calc(var(--u) * 26); }
+  .b-stage { position: relative; width: calc(var(--u) * 850); height: calc(var(--u) * 640); border-radius: 16px; overflow: hidden; background: #000; }
+  .b-stage .cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  .b-stage .cam-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  table.b-t { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .b-t th, .b-t td { padding: calc(var(--u) * 5) calc(var(--u) * 12); border-bottom: 1px solid rgba(255,255,255,.15); text-align: left; font-size: calc(var(--u) * 26); }
+  .b-t td.v { text-align: right; font-weight: 700; }
+  .b-t .ok, .b-verdict.ok { color: #5FD3A6; } .b-t .warn, .b-verdict.warn { color: #F2C14E; } .b-t .ng, .b-verdict.ng { color: #FF8A8A; }
+  .b-verdict { font-size: calc(var(--u) * 36); font-weight: 800; margin: calc(var(--u) * 12) 0 calc(var(--u) * 6); }
+  .b-advice { color: #D5E2E8; margin: 0; font-size: calc(var(--u) * 24); }
+  .b-bar { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; height: calc(var(--u) * 150); display: flex; gap: calc(var(--u) * 24); align-items: center; justify-content: center; background: #071014; border-top: 1px solid rgba(255,255,255,.12); }
+  .b-bar button { min-height: calc(var(--u) * 100); min-width: calc(var(--u) * 220); padding: 0 calc(var(--u) * 36); font: inherit; font-weight: 800; border-radius: 12px; border: 2px solid #5CC8D7; background: #0F2A33; color: #fff; }
+  .b-bar button.main { background: #5CC8D7; color: #071014; }
+  .b-bar button:disabled { opacity: .45; }
+  #tap { min-width: calc(var(--u) * 300); border-style: dashed; }
+  .b-prog { height: calc(var(--u) * 12); background: rgba(255,255,255,.12); border-radius: 99px; overflow: hidden; margin-top: calc(var(--u) * 12); }
+  .b-prog i { display: block; height: 100%; width: 0; background: #5CC8D7; }
+</style>
+</head>
+<body class="bench">
+<div class="b-wrap">
+  <h1>実機チェック（スタッフ用）</h1>
+  <p class="lead">カメラの前に 1〜4 人で立ち、動いてください。スーツを 4 つとも着せた いちばん重い状態で測ります。測っている間に、下の「タッチを ためす」を 10 回ほど押してください。映像は保存も送信もしません。</p>
+  <div class="b-stage" id="stage"></div>
+  <div>
+    <table class="b-t"><tbody id="rows"></tbody></table>
+    <div class="b-prog"><i id="bar"></i></div>
+    <p class="b-verdict" id="verdict">「はかる」を押すと始まります</p>
+    <p class="b-advice" id="advice"></p>
+  </div>
+</div>
+<div class="b-bar">
+  <button class="main" id="run1" type="button">はかる（1 分）</button>
+  <button id="run30" type="button">長く はかる（30 分）</button>
+  <button id="tap" type="button">タッチを ためす</button>
+  <button id="quality" type="button">処理：ふつう</button>
+  <button id="back" type="button">管理画面へ もどる</button>
+</div>
+<script src="js/kiosk.js"></script>
+<script src="js/camsuit.js"></script>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  // 管理画面で暗証番号を入れた人だけ
+  let staff = false; try { staff = sessionStorage.getItem('chipx.staff') === '1'; } catch (e) { /* */ }
+  if (!staff) { location.replace('./admin.html'); return; }
+  const K = window.KIOSK, C = window.CAMSUIT;
+  let cfg = {}; try { cfg = Object.assign({}, K.DEFAULTS, JSON.parse(localStorage.getItem('chipx.config') || '{}')); } catch (e) { cfg = Object.assign({}, K.DEFAULTS); }
+  let quality = cfg.camQuality === 'light' ? 'light' : 'normal';
+  const qLabel = () => '処理：' + (quality === 'light' ? 'かるい' : 'ふつう');
+  $('#quality').textContent = qLabel();
+  $('#back').onclick = () => { C.stop(); location.href = './admin.html'; };
+
+  // 目安（実機で見直す前提の値）
+  const TH = { gap: [40, 70], infer: [90, 160], touch: [100, 200], longs: [0, 3], heap: [30, 80] };
+  const judge = (v, t) => v == null ? '' : v <= t[0] ? 'ok' : v <= t[1] ? 'warn' : 'ng';
+  const WORD = { ok: '良い', warn: '注意', ng: '重い', '': '—' };
+
+  let M = null, raf = 0, longObs = null, lastMax = 0, lastCur = null;
+  const pct = (a, p) => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
+  const heap = () => (performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null);
+
+  function rows(cur) {
+    const r = [
+      ['カメラ', cur.video || '—', ''],
+      ['推定の場所', cur.delegate === 'GPU' ? 'GPU（速い）' : cur.delegate === 'CPU' ? 'CPU（遅め）' : '—', cur.delegate === 'CPU' ? 'warn' : cur.delegate ? 'ok' : ''],
+      ['画面', screen.width + '×' + screen.height + '・拡大 ' + Math.round(devicePixelRatio * 100) + '%', ''],
+      ['映っている人', cur.people + ' 人（測った間の最大 ' + (M ? M.peopleMax : lastMax) + '）', ''],
+      ['画面の間隔（95%）', cur.gap == null ? '—' : cur.gap + ' ms', judge(cur.gap, TH.gap)],
+      ['骨格の推定', cur.infer ? cur.infer + ' ms' : '—', judge(cur.infer || null, TH.infer)],
+      ['合成の描画', cur.draw == null ? '—' : cur.draw + ' ms', ''],
+      ['タッチの反応', cur.touch == null ? '未計測' : cur.touch + ' ms（' + cur.taps + ' 回）', judge(cur.touch, TH.touch)],
+      ['0.2 秒以上 固まった回数', cur.longs == null ? '—' : cur.longs + ' 回', judge(cur.longs, TH.longs)],
+      ['メモリの増え方', cur.heapUp == null ? (performance.memory ? '30 分で測ります' : 'この端末では測れない') : cur.heapUp + ' MB', judge(cur.heapUp, TH.heap)],
+    ];
+    $('#rows').innerHTML = r.map((x) => '<tr><th>' + x[0] + '</th><td class="v ' + x[2] + '">' + x[1] + (x[2] ? '　' + WORD[x[2]] : '') + '</td></tr>').join('');
+  }
+  // メモリは ふえたり へったりする。はじめの 1/3 と さいごの 1/3 の いちばん低い所を くらべる（5 分以上 測ったときだけ）
+  function heapTrend(m) {
+    if (!m || m.minutes < 5 || m.heaps.length < 9) return null;
+    const n = Math.floor(m.heaps.length / 3);
+    return Math.round((Math.min.apply(null, m.heaps.slice(-n)) - Math.min.apply(null, m.heaps.slice(0, n))) * 10) / 10;
+  }
+  function snapshot() {
+    const s = C.stats;
+    const gaps = M ? M.gaps : [];
+    const touch = M && M.taps.length ? Math.round(M.taps.reduce((a, b) => a + b, 0) / M.taps.length) : null;
+    return { video: s.video, delegate: s.delegate, people: s.people, infer: s.inferMs, draw: s.drawMs,
+      gap: gaps.length > 30 ? Math.round(pct(gaps, 0.95)) : null, touch, taps: M ? M.taps.length : 0,
+      longs: M ? M.longs : null, heapUp: heapTrend(M) };
+  }
+
+  async function ensureCam() {
+    C.mount($('#stage'));
+    C.setQuality(quality);
+    C.setState({ worn: { hood: true, mask: true, gloves: true, boots: true }, dust: 0, wind: 0 });
+    if (C.on) return true;
+    $('#verdict').textContent = 'カメラを準備しています…'; $('#verdict').className = 'b-verdict';
+    const ok = await C.start(cfg.cameraId);
+    if (!ok) { $('#verdict').textContent = 'カメラを使えません（https で開いているか・カメラの許可・管理画面の「使うカメラ」を確かめてください）'; $('#verdict').className = 'b-verdict ng'; }
+    else if (!M) { $('#verdict').textContent = '準備できました。「はかる」を押してください'; $('#verdict').className = 'b-verdict'; }
+    return ok;
+  }
+  C.onFail = () => { if (M) finish(true); $('#verdict').textContent = '測っている途中でカメラが止まりました（ケーブル・ほかのアプリの使用を確かめてください）'; $('#verdict').className = 'b-verdict ng'; };
+
+  async function run(minutes) {
+    if (M) return;
+    ['#run1', '#run30', '#quality'].forEach((s) => { $(s).disabled = true; });
+    if (!(await ensureCam())) { ['#run1', '#run30', '#quality'].forEach((s) => { $(s).disabled = false; }); return; }
+    M = { minutes, t0: performance.now(), dur: minutes * 60000, gaps: [], taps: [], longs: 0, peopleMax: 0, infers: [], heaps: [], heapAt: 0, last: 0 };
+    $('#verdict').textContent = '測っています…'; $('#verdict').className = 'b-verdict'; $('#advice').textContent = '';
+    if ('PerformanceObserver' in window) { try { longObs = new PerformanceObserver((l) => { l.getEntries().forEach((e) => { if (M && e.duration >= 200) M.longs++; }); }); longObs.observe({ type: 'longtask', buffered: false }); } catch (e) { longObs = null; } }
+    const tick = (t) => {
+      if (!M) return;
+      if (M.last) M.gaps.push(t - M.last);
+      if (M.gaps.length > 20000) M.gaps.splice(0, 10000);
+      M.last = t;
+      const s = C.stats; M.peopleMax = Math.max(M.peopleMax, s.people);
+      if (s.inferMs) M.infers.push(s.inferMs);
+      if (t - M.heapAt > 10000) { M.heapAt = t; const h = heap(); if (h != null) M.heaps.push(h); }
+      const p = Math.min(1, (t - M.t0) / M.dur); $('#bar').style.width = (p * 100) + '%';
+      if ((M.n = (M.n || 0) + 1) % 15 === 0) rows(snapshot());
+      if (p >= 1) { finish(false); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  }
+  function finish(broken) {
+    cancelAnimationFrame(raf); if (longObs) longObs.disconnect();
+    const cur = snapshot(); const m = M; lastMax = m.peopleMax; M = null; rows(cur);
+    ['#run1', '#run30', '#quality'].forEach((s) => { $(s).disabled = false; });
+    lastCur = cur;
+    if (broken) return;
+    cur.infer = m.infers.length ? Math.round(pct(m.infers, 0.5)) : cur.infer;
+    const marks = [judge(cur.gap, TH.gap), judge(cur.infer, TH.infer), judge(cur.touch, TH.touch), judge(cur.longs, TH.longs), judge(cur.heapUp, TH.heap)];
+    const verdict = marks.includes('ng') ? '重い' : marks.includes('warn') ? '注意' : '良い';
+    $('#verdict').textContent = '結果：' + verdict + (m.peopleMax < 1 ? '（人が映っていません。立って測り直してください）' : '');
+    $('#verdict').className = 'b-verdict ' + (verdict === '良い' ? 'ok' : verdict === '注意' ? 'warn' : 'ng');
+    const adv = [];
+    if (verdict !== '良い' && quality === 'normal') adv.push('「処理」を「かるい」にして測り直してください。良くなれば管理画面で「かるい」を保存します。');
+    if (verdict === '重い' && quality === 'light') adv.push('「かるい」でも重いときは、管理画面でカメラを切って絵で運用してください。');
+    if (cur.delegate === 'CPU') adv.push('GPU が使えていません。ブラウザの設定で「ハードウェア アクセラレーション」を入れてください。');
+    if (cur.touch == null) adv.push('測っている間に「タッチを ためす」も押してください。');
+    if (m.minutes < 30) adv.push('開場前に一度「長く はかる（30 分）」も行ってください。');
+    $('#advice').textContent = adv.slice(0, 2).join(' ');
+    try { localStorage.setItem('chipx.bench', JSON.stringify({ at: new Date().toLocaleString('ja-JP'), minutes: m.minutes, quality, verdict, gapP95: cur.gap, infer: cur.infer, draw: cur.draw, touch: cur.touch, longs: cur.longs, heapUp: cur.heapUp, peopleMax: m.peopleMax, delegate: cur.delegate, video: cur.video })); } catch (e) { /* */ }
+  }
+  // タッチ：押してから 次の画面が出るまで
+  $('#tap').addEventListener('pointerdown', (e) => {
+    const t0 = e.timeStamp;
+    requestAnimationFrame(() => requestAnimationFrame((t) => { const d = Math.max(0, Math.round(t - t0)); if (M) M.taps.push(d); $('#tap').textContent = 'タッチ ' + d + ' ms'; }));
+  });
+  $('#run1').onclick = () => run(1);
+  $('#run30').onclick = () => run(30);
+  $('#quality').onclick = () => { quality = quality === 'light' ? 'normal' : 'light'; $('#quality').textContent = qLabel(); C.setQuality(quality); };
+  // 測定用のつまみ（検査だけ）
+  const mq = location.search.match(/[?&]minutes=([\d.]+)/);
+  if (mq && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) { const mm = Number(mq[1]); $('#run1').onclick = () => run(mm); }
+  rows(snapshot());
+  // 測り終えたあとも、測った値は残す（人数・カメラなど今の値だけ更新）
+  setInterval(() => { if (M) return; const now = snapshot(); if (lastCur) ['gap', 'touch', 'taps', 'longs', 'heapUp', 'infer', 'draw'].forEach((k) => { now[k] = lastCur[k]; }); rows(now); }, 1000);
+  ensureCam();
+})();
+</script>
+</body>
+</html>

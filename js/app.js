@@ -209,6 +209,7 @@
       const startCam = () => {
         showCam();
         if (CAMSUIT.on) return;
+        CAMSUIT.setQuality(cfg.camQuality);
         CAMSUIT.start(cfg.cameraId).then((ok) => {
           if (current !== 'g1' || G.camMode !== 'cam' || G.showered || !idleEl.hidden || document.hidden) { CAMSUIT.stop(); return; }
           if (!ok) { camFallback('start'); return; }

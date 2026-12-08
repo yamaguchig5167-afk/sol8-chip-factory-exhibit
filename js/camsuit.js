@@ -14,6 +14,8 @@
     // 体の輪郭（人がいる所）。推定のたびに前回と混ぜて、ふちのちらつきを抑える
     maskBuf: null, maskImg: null, mcv: null, mctx: null, maskAt: 0, cur: null,
     L: {}, pending: null, onFail: null, fellBack: false, dirty: true, lastDrawT: -1, drawMs: 0,
+    // かるい：推定を小さく・まばらにし、陰影を作らない（実機が重いとき管理画面で選ぶ）
+    light: false, delegate: '',
   };
 
   function supported() {
@@ -28,8 +30,8 @@
       S.vis = await import(url('vision_bundle.js'));
       const fs = await S.vis.FilesetResolver.forVisionTasks(url('wasm'));
       const opt = { runningMode: 'IMAGE', numPoses: 4, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4, outputSegmentationMasks: true };
-      try { S.pose = await S.vis.PoseLandmarker.createFromOptions(fs, Object.assign({ baseOptions: { modelAssetPath: url('pose_landmarker_full.task'), delegate: 'GPU' } }, opt)); }
-      catch (e) { S.pose = await S.vis.PoseLandmarker.createFromOptions(fs, Object.assign({ baseOptions: { modelAssetPath: url('pose_landmarker_full.task'), delegate: 'CPU' } }, opt)); }
+      try { S.pose = await S.vis.PoseLandmarker.createFromOptions(fs, Object.assign({ baseOptions: { modelAssetPath: url('pose_landmarker_full.task'), delegate: 'GPU' } }, opt)); S.delegate = 'GPU'; }
+      catch (e) { S.pose = await S.vis.PoseLandmarker.createFromOptions(fs, Object.assign({ baseOptions: { modelAssetPath: url('pose_landmarker_full.task'), delegate: 'CPU' } }, opt)); S.delegate = 'CPU'; }
     })();
     S.loading.catch(function () { S.loading = null; });
     return S.loading;
@@ -117,11 +119,11 @@
     S.raf = requestAnimationFrame(function () {
       if (gen !== S.gen || !S.on) return;
       const v = S.video, now = performance.now();
-      if (v.readyState >= 2 && v.currentTime !== S.lastT && now - S.lastRun > 45) {
+      if (v.readyState >= 2 && v.currentTime !== S.lastT && now - S.lastRun > (S.light ? 90 : 45)) {
         S.lastT = v.currentTime; S.lastRun = now;
         try {
-          // 960px に縮めて推定（速さのため）
-          const w = 960, h = Math.round(960 * v.videoHeight / v.videoWidth) || 540;
+          // 960px（かるいときは 640px）に縮めて推定（速さのため）
+          const w = S.light ? 640 : 960, h = Math.round(960 * v.videoHeight / v.videoWidth) || 540;
           if (S.small.width !== w) { S.small.width = w; S.small.height = h; }
           S.sctx.drawImage(v, 0, 0, w, h);
           const t0 = performance.now();
@@ -269,13 +271,33 @@
     rg.lineTo(k.rs.x + (k.rs.x - k.ls.x) * 0.02, k.rs.y); rg.lineTo(k.ls.x - (k.rs.x - k.ls.x) * 0.02, k.ls.y); rg.closePath(); rg.fill();
   }
 
+  // うで（肩→ひじ→手首）・あし（腰→ひざ→足首）に そった ゆったりした つつ。
+  // 体の輪郭より 少し太く描き、半そで・半ズボンでも つなぎに 見えるようにする
+  function limbShape(rg, L, k, scale) {
+    const s = scale || 1;
+    rg.save(); rg.lineCap = 'round'; rg.lineJoin = 'round'; rg.strokeStyle = '#fff';
+    const tube = function (ids, w) {
+      const pts = ids.map(function (i) { return L[i]; });
+      if (!vis(pts[0]) || !vis(pts[1])) return;
+      rg.lineWidth = k.sw * w * s; rg.beginPath(); rg.moveTo(pts[0].x, pts[0].y); rg.lineTo(pts[1].x, pts[1].y);
+      if (vis(pts[2])) rg.lineTo(pts[2].x, pts[2].y);
+      rg.stroke();
+    };
+    tube([11, 13, 15], 0.3); tube([12, 14, 16], 0.3);
+    tube([23, 25, 27], 0.36); tube([24, 26, 28], 0.36);
+    // 胴：肩と腰を むすぶ
+    if (vis(L[23]) && vis(L[24])) { rg.fillStyle = '#fff'; rg.beginPath(); rg.moveTo(L[11].x, L[11].y); rg.lineTo(L[12].x, L[12].y); rg.lineTo(L[24].x, L[24].y); rg.lineTo(L[23].x, L[23].y); rg.closePath(); rg.fill(); }
+    rg.restore();
+  }
+
   function drawReal(g, people, V, now) {
     const W = V.W, H = V.H, dpr = Math.min(V.dpr, 1), half = dpr * 0.5, worn = S.worn;
     const any = worn.hood || worn.gloves || worn.boots;
     const Gs = people.map(function (o) { return { L: o.L, p: o.p, k: geo(o.L) }; }).filter(function (o) { return o.k.sw > 12; });
     if (any) {
-      // 陰影だけの映像（服のしわ・からだの丸みを生地にうつす）
-      const shade = layer('shade', W, H, half);
+      // 陰影だけの映像（服のしわ・からだの丸みを生地にうつす）。かるいときは作らない
+      const shade = S.light ? null : layer('shade', W, H, half);
+      if (shade) {
       shade.g.filter = 'grayscale(1) blur(' + (2.2 * half).toFixed(1) + 'px)';
       mirrored(shade.g, S.video, V);
       shade.g.globalCompositeOperation = 'color-dodge';
@@ -284,6 +306,7 @@
       shade.g.globalCompositeOperation = 'source-over'; shade.g.filter = 'none';
       // 少しだけ明るく持ち上げて、生地の白を保つ
       shade.g.globalCompositeOperation = 'screen'; shade.g.fillStyle = 'rgba(40,40,40,1)'; shade.g.fillRect(0, 0, W, H); shade.g.globalCompositeOperation = 'source-over';
+      }
       // 体の輪郭
       const body = layer('body', W, H, half);
       body.g.filter = 'blur(1.2px)'; mirrored(body.g, S.mcv, V); body.g.filter = 'none';
@@ -293,7 +316,7 @@
         region(rg.g);
         const lc = layer(name, W, H, dpr);
         base(lc.g);
-        lc.g.globalCompositeOperation = 'multiply'; lc.g.globalAlpha = shadeAlpha; lc.g.drawImage(shade.c, 0, 0, W, H);
+        if (shade) { lc.g.globalCompositeOperation = 'multiply'; lc.g.globalAlpha = shadeAlpha; lc.g.drawImage(shade.c, 0, 0, W, H); }
         lc.g.globalAlpha = 1; lc.g.globalCompositeOperation = 'destination-in'; lc.g.drawImage(rg.c, 0, 0, W, H);
         g.drawImage(lc.c, 0, 0, W, H);
       };
@@ -308,6 +331,7 @@
           Gs.forEach(function (o) {
             const k = o.k;
             hoodShape(rg, k);
+            limbShape(rg, o.L, k);
           });
           rg.globalCompositeOperation = 'destination-out';
           Gs.forEach(function (o) {
@@ -317,6 +341,20 @@
             // 手は スーツの外（てぶくろ か 素手）
             [[15, 17, 19, 21, 13], [16, 18, 20, 22, 14]].forEach(function (q) { const h = handBlob(L, q, k.sw); if (h) { rg.beginPath(); rg.arc(h.c.x, h.c.y, h.r, 0, Math.PI * 2); rg.fill(); } });
             // くつを はいていないときは、足先は もとの くつのまま
+            if (!worn.boots) [[27, 29, 31, 25], [28, 30, 32, 26]].forEach(function (q) { const ft = footBlob(L, q, k.sw); if (ft) { rg.beginPath(); rg.ellipse((ft.heel.x + ft.toe.x) / 2, (ft.heel.y + ft.toe.y) / 2 + ft.r * 0.1, ft.r * 1.1, ft.r * 0.8, 0, 0, Math.PI * 2); rg.fill(); } });
+          });
+          rg.filter = 'none';
+        });
+      }
+      // うで・あしの 布：半そで・半ズボンの さかいめを ならす（陰影を うすく）
+      if (worn.hood) {
+        paint('limbs', fillGrad('#F7FAFC', '#E9EFF3'), 0.35, function (rg) {
+          rg.filter = 'blur(' + Math.max(3, Math.round(6 * dpr)) + 'px)'; rg.fillStyle = '#fff';
+          Gs.forEach(function (o) { limbShape(rg, o.L, o.k, 0.82); });
+          rg.globalCompositeOperation = 'destination-out'; rg.filter = 'blur(2.5px)';
+          Gs.forEach(function (o) {
+            const L = o.L, k = o.k;
+            [[15, 17, 19, 21, 13], [16, 18, 20, 22, 14]].forEach(function (q) { const h = handBlob(L, q, k.sw); if (h) { rg.beginPath(); rg.arc(h.c.x, h.c.y, h.r, 0, Math.PI * 2); rg.fill(); } });
             if (!worn.boots) [[27, 29, 31, 25], [28, 30, 32, 26]].forEach(function (q) { const ft = footBlob(L, q, k.sw); if (ft) { rg.beginPath(); rg.ellipse((ft.heel.x + ft.toe.x) / 2, (ft.heel.y + ft.toe.y) / 2 + ft.r * 0.1, ft.r * 1.1, ft.r * 0.8, 0, 0, Math.PI * 2); rg.fill(); } });
           });
           rg.filter = 'none';
@@ -606,8 +644,9 @@
     get seenRecently() { return S.on && performance.now() - S.seenAt < 1200; },
     get waitedLong() { return S.on && performance.now() - Math.max(S.seenAt, S.startedAt) > 1500; },
     simulateFail: function (reason) { fail(reason || 'test'); },
+    setQuality: function (q) { S.light = q === 'light'; S.dirty = true; },
     set onFail(fn) { S.onFail = fn; },
     get fellBack() { return S.fellBack; },
-    get stats() { return { on: S.on, people: S.people.length, inferMs: Math.round(S.inferMs), drawMs: Math.round(S.drawMs * 10) / 10, frames: S.frames, live: !!(S.stream && S.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) }; },
+    get stats() { return { on: S.on, people: S.people.length, inferMs: Math.round(S.inferMs), drawMs: Math.round(S.drawMs * 10) / 10, frames: S.frames, delegate: S.delegate, quality: S.light ? 'light' : 'normal', video: S.video ? S.video.videoWidth + '×' + S.video.videoHeight : '', live: !!(S.stream && S.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) }; },
   };
 })();

@@ -72,6 +72,11 @@
     <div><label for="cameraId">使うカメラ<small>「カメラを確かめる」を押すと一覧が出ます。空なら端末の標準のカメラ。</small></label><select id="cameraId"><option value="">端末の標準のカメラ</option></select></div>
     <div class="bar"><button class="ghost" id="camCheck" type="button">カメラを確かめる</button><video id="camPrev" class="camprev" muted playsinline hidden></video></div>
   </div>
+  <div class="row">
+    <div><label for="camQuality">カメラの処理<small>実機チェックで「重い」と出たら「かるい」に。陰影が消え、少し平らに見えます。</small></label><select id="camQuality"><option value="normal">ふつう（陰影あり）</option><option value="light">かるい（実機が重いとき）</option></select></div>
+    <div class="bar"><button class="ghost" id="benchOpen" type="button">実機チェックを開く</button></div>
+  </div>
+  <p class="note" id="benchLast"></p>
   <p class="note" id="camNote">初めて使うときは、ブラウザの「カメラの使用を許可」で許可してください。会場では、立つ場所から全身が映るかも確かめてください。</p>
   <label for="newPin">暗証番号を変える<small>4〜8 けたの数字。空なら変えません。</small></label>
   <input id="newPin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
@@ -93,13 +98,15 @@
   const cfg = Object.assign({}, K.DEFAULTS, saved());
   $('#back1').onclick = $('#back2').onclick = () => { location.href = './index.html'; };
   $('#enter').onclick = () => {
-    if ($('#pin').value === String(cfg.pin)) { $('#gate').hidden = true; $('#panel').hidden = false; fill(); }
+    if ($('#pin').value === String(cfg.pin)) { try { sessionStorage.setItem('chipx.staff', '1'); } catch (e) { /* */ } $('#gate').hidden = true; $('#panel').hidden = false; fill(); }
     else { $('#gmsg').style.color = '#B63D42'; $('#gmsg').textContent = '暗証番号がちがいます'; }
   };
   $('#pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#enter').click(); });
   function fill() {
     ['companyName', 'msgJa', 'msgZh', 'qrUrl', 'idleSeconds'].forEach((k) => { $('#' + k).value = cfg[k]; });
     $('#lang').value = cfg.lang; $('#busy').checked = !!cfg.busy; $('#camera').checked = cfg.camera !== false;
+    $('#camQuality').value = cfg.camQuality === 'light' ? 'light' : 'normal';
+    renderBench();
     if (cfg.cameraId) { const o = document.createElement('option'); o.value = cfg.cameraId; o.textContent = '保存したカメラ'; $('#cameraId').appendChild(o); $('#cameraId').value = cfg.cameraId; }
     renderStats();
   }
@@ -143,13 +150,22 @@
     if (pin && !/^\d{4,8}$/.test(pin)) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = '暗証番号は 4〜8 けたの数字です'; return; }
     const idle = Math.min(600, Math.max(30, Number($('#idleSeconds').value) || 90));
     const busy = $('#busy').checked; // 混雑モードの 60 秒は展示側で当てる（ここの秒数は通常時の値として残す）
-    const patch = { companyName: $('#companyName').value.trim(), msgJa: $('#msgJa').value.trim(), msgZh: $('#msgZh').value.trim(), qrUrl: url, lang: $('#lang').value, idleSeconds: idle, busy, camera: $('#camera').checked, cameraId: $('#cameraId').value };
+    const patch = { companyName: $('#companyName').value.trim(), msgJa: $('#msgJa').value.trim(), msgZh: $('#msgZh').value.trim(), qrUrl: url, lang: $('#lang').value, idleSeconds: idle, busy, camera: $('#camera').checked, cameraId: $('#cameraId').value, camQuality: $('#camQuality').value };
     if (pin) patch.pin = pin;
     try { Object.assign(cfg, K.saveConfig(patch)); }
     catch (e) { $('#msg').style.color = '#B63D42'; $('#msg').textContent = '保存できませんでした（このブラウザでは端末に保存できません）。README の「USB で使うとき」を確認してください。'; return; }
     $('#newPin').value = '';
     $('#msg').style.color = '#16856A'; $('#msg').textContent = '保存しました（' + new Date().toLocaleTimeString('ja-JP') + '）';
   };
+  // 実機チェックの前回の結果
+  function renderBench() {
+    let b = null; try { b = JSON.parse(localStorage.getItem('chipx.bench') || 'null'); } catch (e) { /* */ }
+    const el = $('#benchLast');
+    if (!b) { el.textContent = '実機チェックはまだ行っていません。MAXHUB で一度「実機チェックを開く」を押してください。'; return; }
+    el.style.color = b.verdict === '重い' ? '#B63D42' : '';
+    el.textContent = '前回の実機チェック（' + b.at + '・' + b.minutes + ' 分・処理「' + (b.quality === 'light' ? 'かるい' : 'ふつう') + '」）：' + b.verdict + '　画面の間隔 ' + b.gapP95 + 'ms／推定 ' + b.infer + 'ms／タッチの反応 ' + (b.touch == null ? '未計測' : b.touch + 'ms') + '／最大 ' + b.peopleMax + ' 人';
+  }
+  $('#benchOpen').onclick = () => { location.href = './bench.html'; };
   function renderStats() {
     const s = K.readStats();
     const days = Object.keys(s.days || {}).sort().slice(-7);
